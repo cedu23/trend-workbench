@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { MarketError, getCandles, getOlderHistory, getWorkbenchLiveQuote, getJournalMinutes, getSpotFlow, getBattleTape, searchInstruments, parseMarket, parseSearchMarket, parseInterval, normalizeSymbol, latestHistoryGap, resetMarketNetworkFailures } from './market-data.mjs';
 import { createNetworkRouteMonitor } from './network-bootstrap.mjs';
 import { createHistoryCache } from './history-cache.mjs';
+import { createPaperService, defaultPaperAccountPath } from './paper-engine.mjs';
 
 // Market adapters perform no requests at module load. Configure the existing
 // user network route before starting the listener or making any market request.
@@ -35,14 +36,42 @@ const json=(res,status,value)=>{res.writeHead(status,{'Content-Type':'applicatio
 const windows=new Set();
 const archive=createHistoryCache({getCandles,getOlderHistory,latestHistoryGap});
 let exitTimer;
+let paperKeepAlive=false;
 function shutdown(){
-  console.log('No workbench windows remain. Stopping local service.');
+  console.log(paperKeepAlive?'Stopping local service.':'No workbench windows remain. Stopping local service.');
+  paper?.stop();
   for(const window of windows)window.end();
   server.closeAllConnections();
   server.close(()=>process.exit(0));
   setTimeout(()=>process.exit(0),1000).unref();
 }
-function scheduleExit(ms){clearTimeout(exitTimer);exitTimer=setTimeout(shutdown,ms);}
+// autoExit stays on unless paper trading is explicitly set to keep the process
+// alive. A fresh account does not change the desktop "close the window, stop
+// the service" behavior. See README「纸面交易」.
+function scheduleExit(ms){clearTimeout(exitTimer);if(paperKeepAlive)return;exitTimer=setTimeout(shutdown,ms);}
+function notePaperKeepAlive(active){
+  const was=paperKeepAlive;
+  paperKeepAlive=active;
+  if(active)clearTimeout(exitTimer);
+  else if(was&&!windows.size)scheduleExit(5000);
+}
+const paper=createPaperService({
+  getCandles:(market,symbol,interval,limit)=>marketRequest(()=>getCandles(market,symbol,interval,limit)),
+  accountPath:defaultPaperAccountPath(),
+  onKeepAlive:notePaperKeepAlive,
+});
+async function readJson(req){
+  const chunks=[];
+  let size=0;
+  for await(const chunk of req){
+    size+=chunk.length;
+    if(size>32768){const error=new Error('请求体过大。');error.status=413;throw error;}
+    chunks.push(chunk);
+  }
+  const text=Buffer.concat(chunks).toString('utf8');
+  if(!text)return {};
+  try{return JSON.parse(text);}catch{const error=new Error('无法解析请求。');error.status=400;throw error;}
+}
 
 const server=http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -52,10 +81,17 @@ const server=http.createServer(async(req,res)=>{
   // using the desktop service and its locally configured data feeds.
   if(![`127.0.0.1:${port}`,`localhost:${port}`].includes(req.headers.host||''))return json(res,403,{error:'Local host only'});
   if(req.headers.origin&&![origin,`http://localhost:${port}`].includes(req.headers.origin))return json(res,403,{error:'Local origin only'});
-  if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Read-only endpoint'});
+  const paperPost=req.method==='POST'&&(req.url||'').split('?')[0].startsWith('/api/paper');
+  if(req.method!=='GET'&&req.method!=='HEAD'&&!paperPost)return json(res,405,{error:'Read-only endpoint'});
   try{
     const url=new URL(req.url||'/',origin);
-    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'VERSION_FROM_PACKAGE',buildId,pid:process.pid,activeWindows:windows.size,autoExit:true});
+    if(url.pathname==='/health')return json(res,200,{app:'trend-workbench',version:'VERSION_FROM_PACKAGE',buildId,pid:process.pid,activeWindows:windows.size,autoExit:!paperKeepAlive,paperTrading:paper.status()});
+    if(url.pathname.startsWith('/api/paper')){
+      const body=req.method==='POST'?await readJson(req):undefined;
+      const result=await paper.handle(req.method,url.pathname,body);
+      if(!result)return json(res,404,{error:'Unknown endpoint'});
+      return json(res,result.status,result.value);
+    }
     if(url.pathname==='/session'){
       if(req.method!=='GET')return json(res,405,{error:'GET required'});
       clearTimeout(exitTimer);
@@ -117,7 +153,7 @@ const server=http.createServer(async(req,res)=>{
     res.end(req.method==='HEAD'?undefined:await readFile(asset));
   }catch(error){
     if(error?.code==='ENOENT')return json(res,404,{error:'Not found'});
-    const status=error instanceof MarketError?error.status:502;
+    const status=error instanceof MarketError?error.status:Number.isInteger(error?.status)?error.status:502;
     json(res,status,{error:error instanceof Error?error.message:'本机服务暂时无法取得行情。'});
   }
 });
@@ -130,5 +166,6 @@ server.listen(requestedPort,'127.0.0.1',()=>{
   if(process.argv.includes('--announce-ready'))console.log(`TREND_WORKBENCH_READY ${port}`);
   console.log(`Trend Workbench ${origin} · pid ${process.pid}`);
   scheduleExit(90000);
+  void paper.start().catch(error=>console.error(error instanceof Error?error.message:error));
 });
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,shutdown);
