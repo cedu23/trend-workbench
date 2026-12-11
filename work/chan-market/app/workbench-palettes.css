@@ -136,6 +136,55 @@ html[data-workbench-theme="amethyst"] {
   --bench-shadow: 0 2px 9px rgb(11 7 16 / 18%);
 }
 
+html[data-workbench-theme="aurora"] {
+  color-scheme: dark;
+  --background: #070b12;
+  --card: #101826;
+  --muted: #172235;
+  --border: #2a3c56;
+  --outline: #7f93b0;
+  --foreground: #e8f0fc;
+  --secondary: #d5e0f2;
+  --muted-foreground: #c5d2e6;
+  --primary: #8ae7ff;
+  --ring: #b8f3ff;
+  --selected: #17324a;
+  --green: #6ee7b4;
+  --red: #ff9aab;
+  --gold: #f3c56e;
+  --blue: #9ec0ff;
+  --green-bar: #2fbf8a;
+  --red-bar: #f06a86;
+  --bench-canvas: #0c1422;
+  --bench-sidebar: #0c1320;
+  --bench-grid: #24344c;
+  --bench-button: #1498b8;
+  --bench-button-ink: #041018;
+  --bench-support: #b7e4f4;
+  --bench-vwap: #ddc2ff;
+  --bench-up-badge: #0e6b52;
+  --bench-down-badge: #8d3048;
+  --bench-cross-bg: #31445f;
+  --bench-backdrop:
+    radial-gradient(880px 420px at 0% -10%, rgb(56 196 255 / 22%), transparent 58%),
+    radial-gradient(720px 420px at 100% 0%, rgb(150 92 255 / 18%), transparent 52%),
+    linear-gradient(180deg, #0c1422, #070b12 42%);
+  --bench-corner: 12px;
+  --bench-shadow: 0 0 0 1px rgb(140 200 255 / 14%), 0 18px 40px rgb(0 0 0 / 28%);
+}
+html[data-workbench-theme="aurora"] .trading-workspace .topbar {
+  background: rgb(10 16 28 / 82%);
+  border-bottom-color: rgb(140 200 255 / 22%);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+  backdrop-filter: blur(16px);
+}
+html[data-workbench-theme="aurora"] .connection:not(.warning) i {
+  box-shadow: 0 0 10px var(--green);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-workbench-theme="aurora"] .connection:not(.warning) i { animation: paper-pulse 2.4s ease-in-out infinite; }
+}
+
 /* These formulas keep status tints readable on both light and dark cards.
    Market up/down colors never double as the selected tool's accent. */
 html[data-workbench-theme]:not([data-workbench-theme="mint"]) {
